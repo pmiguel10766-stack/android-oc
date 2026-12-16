@@ -1,0 +1,12 @@
+init.lua
+lib/theme.lua
+lib/util.lua
+lib/ui.lua
+lib/editor.lua
+lib/wm.lua
+apps/config.lua
+apps/files.lua
+apps/notes.lua
+apps/terminal.lua
+apps/calc.lua
+apps/monitor.lua
