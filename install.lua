@@ -73,20 +73,25 @@ end
 
 print("== Instalador do Android OC ==")
 
--- 1. Hardware
+-- 1. Hardware (com proteção contra nil)
 if not component.isAvailable("gpu") then
   print("ERRO: nenhuma GPU encontrada.")
   return
 end
 local gpu = component.gpu
-local md = gpu.maxDepth()
-local mw, mh = gpu.maxResolution()
+local md = tonumber(gpu.maxDepth and gpu.maxDepth()) or tonumber(gpu.getDepth and gpu.getDepth()) or 1
+local mw, mh = 0, 0
+if gpu.maxResolution then
+  local w, h = gpu.maxResolution()
+  mw = tonumber(w) or 0
+  mh = tonumber(h) or 0
+end
 print(string.format("GPU: profundidade máx %d bits, resolução máx %dx%d", md, mw, mh))
 if md < 8 then
   print("AVISO: GPU abaixo do Tier 3. O sistema funcionará com paleta reduzida e sem double-buffering.")
 end
 
--- 2. Modo de instalação (local se passar pasta, online se tiver Internet Card)
+-- 2. Modo de instalação
 local SRC = arg and arg[1] or nil
 local online = false
 if not SRC then
@@ -101,7 +106,7 @@ else
   print("Modo: Local (" .. SRC .. ")")
 end
 
--- 3. Carregar lista de arquivos
+-- 3. Lista de arquivos
 local FILES
 if online then
   print("Buscando files.txt...")
