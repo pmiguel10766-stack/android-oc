@@ -1,18 +1,23 @@
 -- /home/install.lua
--- Instala o Android OC em /android com verificação, backup e confirmação.
--- Uso: lua /home/install.lua [pasta_origem]
+-- Instala o Android OC em /android via GitHub (files.txt) ou pasta local.
+-- Uso online: lua /home/install.lua
+-- Uso local:  lua /home/install.lua /home/android
 local fs = require("filesystem")
 local component = require("component")
 local computer = require("computer")
 
-local SRC = (arg and arg[1]) or "/home/android"
+local BASE_URL = "https://raw.githubusercontent.com/pmiguel10766-stack/android-oc/refs/heads/main/"
 local DST = "/android"
-local FILES = {
+local FALLBACK_FILES = {
   "init.lua",
   "lib/theme.lua", "lib/util.lua", "lib/ui.lua", "lib/editor.lua", "lib/wm.lua",
   "apps/config.lua", "apps/files.lua", "apps/notes.lua",
   "apps/terminal.lua", "apps/calc.lua", "apps/monitor.lua",
 }
+
+local function trim(s)
+  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
 
 local function readFile(p)
   local h, err = fs.open(p, "r")
@@ -29,12 +34,41 @@ end
 
 local function writeFile(p, s)
   local dir = p:match("^(.*)/[^/]*$")
-  if dir and dir ~= "" and not fs.isDirectory(dir) then fs.makeDirectory(dir) end
+  if dir and dir ~= "" and not fs.isDirectory(dir) then
+    fs.makeDirectory(dir)
+  end
   local h, err = fs.open(p, "w")
   if not h then return false, err end
   fs.write(h, s)
   fs.close(h)
   return true
+end
+
+local function download(url)
+  local internet = require("internet")
+  local ok, result = pcall(function()
+    local handle = internet.request(url)
+    local parts = {}
+    for chunk in handle do
+      if chunk then parts[#parts + 1] = chunk end
+    end
+    return table.concat(parts)
+  end)
+  if not ok or not result or result == "" then
+    return nil, tostring(result or "resposta vazia")
+  end
+  return result
+end
+
+local function parseFilesList(raw)
+  local list = {}
+  for line in raw:gmatch("[^\r\n]+") do
+    local item = trim(line)
+    if item ~= "" and item:sub(1, 1) ~= "#" then
+      list[#list + 1] = item
+    end
+  end
+  return list
 end
 
 print("== Instalador do Android OC ==")
@@ -52,18 +86,49 @@ if md < 8 then
   print("AVISO: GPU abaixo do Tier 3. O sistema funcionará com paleta reduzida e sem double-buffering.")
 end
 
--- 2. Origem
-local missing = {}
-for _, f in ipairs(FILES) do
-  if not fs.exists(SRC .. "/" .. f) then missing[#missing + 1] = f end
-end
-if #missing > 0 then
-  print("ERRO: arquivos ausentes em " .. SRC .. ":")
-  for _, f in ipairs(missing) do print("  - " .. f) end
-  return
+-- 2. Modo de instalação (local se passar pasta, online se tiver Internet Card)
+local SRC = arg and arg[1] or nil
+local online = false
+if not SRC then
+  if component.isAvailable("internet") then
+    online = true
+    print("Modo: Online (GitHub)")
+  else
+    SRC = "/home/android"
+    print("AVISO: Internet Card não encontrado. Usando modo local: " .. SRC)
+  end
+else
+  print("Modo: Local (" .. SRC .. ")")
 end
 
--- 3. Confirmação
+-- 3. Carregar lista de arquivos
+local FILES
+if online then
+  print("Buscando files.txt...")
+  local raw, err = download(BASE_URL .. "files.txt")
+  if not raw then
+    print("ERRO ao baixar files.txt: " .. tostring(err))
+    return
+  end
+  FILES = parseFilesList(raw)
+  if #FILES == 0 then
+    print("ERRO: files.txt está vazio.")
+    return
+  end
+else
+  FILES = FALLBACK_FILES
+  local missing = {}
+  for _, f in ipairs(FILES) do
+    if not fs.exists(SRC .. "/" .. f) then missing[#missing + 1] = f end
+  end
+  if #missing > 0 then
+    print("ERRO: arquivos ausentes em " .. SRC .. ":")
+    for _, f in ipairs(missing) do print("  - " .. f) end
+    return
+  end
+end
+
+-- 4. Confirmação
 print("Destino: " .. DST)
 print("Arquivos: " .. #FILES)
 if fs.exists(DST) then
@@ -76,9 +141,10 @@ if not resp or resp:lower() ~= "s" then
   return
 end
 
--- 4. Backup
+-- 5. Backup
+local backup = nil
 if fs.exists(DST) then
-  local backup = DST .. "_backup_" .. math.floor(computer.uptime())
+  backup = DST .. "_backup_" .. math.floor(computer.uptime())
   local ok, err = fs.rename(DST, backup)
   if not ok then
     print("ERRO ao criar backup: " .. tostring(err))
@@ -87,40 +153,58 @@ if fs.exists(DST) then
   print("Backup criado em " .. backup)
 end
 
--- 5. Cópia com verificação
-local copied = {}
 local function rollback()
   print("Revertendo instalação parcial...")
   pcall(fs.remove, DST)
-  print("Concluído. Verifique a origem e tente novamente.")
+  if backup and fs.exists(backup) then
+    pcall(fs.rename, backup, DST)
+    print("Backup restaurado em " .. DST)
+  end
+  print("Concluído. Verifique a conexão/origem e tente novamente.")
 end
 
+-- 6. Download/Cópia com verificação
+local copied = {}
 for _, f in ipairs(FILES) do
-  local data, err = readFile(SRC .. "/" .. f)
+  local data, err
+  if online then
+    io.write("  Baixando " .. f .. "... ")
+    data, err = download(BASE_URL .. f)
+  else
+    io.write("  Copiando " .. f .. "... ")
+    data, err = readFile(SRC .. "/" .. f)
+  end
+
   if not data then
-    print("ERRO ao ler " .. f .. ": " .. tostring(err))
+    print("FALHOU")
+    print("ERRO em " .. f .. ": " .. tostring(err))
     rollback()
     return
   end
+
   local ok, werr = writeFile(DST .. "/" .. f, data)
   if not ok then
+    print("FALHOU")
     print("ERRO ao gravar " .. f .. ": " .. tostring(werr))
     rollback()
     return
   end
+
   local check = readFile(DST .. "/" .. f)
   if check ~= data then
+    print("FALHOU")
     print("ERRO: verificação falhou em " .. f)
     rollback()
     return
   end
+
   copied[#copied + 1] = f
-  print("  OK " .. f)
+  print("OK")
 end
 
 fs.makeDirectory(DST .. "/notes")
 
--- 6. Autorun (não sobrescreve um existente)
+-- 7. Autorun (não sobrescreve um existente)
 local AUTORUN = "/autorun.lua"
 if fs.exists(AUTORUN) then
   print("Aviso: " .. AUTORUN .. " já existe e não foi alterado.")
