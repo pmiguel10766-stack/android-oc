@@ -25,10 +25,19 @@ end
 
 local function logCrash(msg)
   pcall(function()
-    local h = fs.open(ROOT .. "/crash.log", "a")
-    if h then
-      fs.write(h, "[" .. tostring(computer.uptime()) .. "] " .. tostring(msg) .. "\n")
-      fs.close(h)
+    local line = "[" .. tostring(computer.uptime()) .. "] " .. tostring(msg) .. "\n"
+    if io and io.open then
+      local h = io.open(ROOT .. "/crash.log", "a")
+      if h then
+        h:write(line)
+        h:close()
+      end
+    elseif fs.open then
+      local h = fs.open(ROOT .. "/crash.log", "a")
+      if h then
+        fs.write(h, line)
+        fs.close(h)
+      end
     end
   end)
 end
@@ -41,8 +50,13 @@ local function crashScreen(msg)
   end
   local gpu = component.gpu
   pcall(gpu.setActiveBuffer, 0)
-  pcall(gpu.setDepth, math.min(8, gpu.maxDepth()))
-  local W, H = gpu.getResolution()
+  local md = tonumber(gpu.maxDepth and gpu.maxDepth()) or tonumber(gpu.getDepth and gpu.getDepth()) or 1
+  pcall(gpu.setDepth, math.min(8, md))
+  local W, H = 80, 25
+  if gpu.getResolution then
+    local gw, gh = gpu.getResolution()
+    W, H = tonumber(gw) or 80, tonumber(gh) or 25
+  end
   gpu.setBackground(0x2B0F0F)
   gpu.fill(1, 1, W, H, " ")
   gpu.setForeground(0xFFB4AB)
