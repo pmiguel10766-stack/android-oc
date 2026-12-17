@@ -45,19 +45,67 @@ local function writeFile(p, s)
 end
 
 local function download(url)
-  local internet = require("internet")
-  local ok, result = pcall(function()
-    local handle = internet.request(url)
-    local parts = {}
-    for chunk in handle do
-      if chunk then parts[#parts + 1] = chunk end
+  -- 1. Tenta usar a biblioteca padrão do OpenOS se existir
+  local hasLib, internet = pcall(require, "internet")
+  if hasLib and internet and internet.request then
+    local ok, result = pcall(function()
+      local handle = internet.request(url)
+      local parts = {}
+      for chunk in handle do
+        if chunk then parts[#parts + 1] = chunk end
+      end
+      return table.concat(parts)
+    end)
+    if ok and result and result ~= "" then
+      return result
     end
-    return table.concat(parts)
-  end)
-  if not ok or not result or result == "" then
     return nil, tostring(result or "resposta vazia")
   end
-  return result
+
+  -- 2. Fallback: usa o componente bruto component.internet diretamente
+  if not component.isAvailable("internet") then
+    return nil, "Internet Card não disponível"
+  end
+  local inet = component.internet
+  local req, err = inet.request(url)
+  if not req then
+    return nil, tostring(err or "falha ao abrir requisição")
+  end
+
+  local start = computer.uptime()
+  while req.finishConnect do
+    local done, cerr = req.finishConnect()
+    if done then break end
+    if cerr then
+      pcall(req.close)
+      return nil, tostring(cerr)
+    end
+    if computer.uptime() - start > 15 then
+      pcall(req.close)
+      return nil, "timeout de conexão"
+    end
+    os.sleep(0.05)
+  end
+
+  local parts = {}
+  while true do
+    local chunk, rerr = req.read(4096)
+    if chunk then
+      parts[#parts + 1] = chunk
+    elseif rerr then
+      pcall(req.close)
+      return nil, tostring(rerr)
+    else
+      break
+    end
+  end
+  pcall(req.close)
+
+  local body = table.concat(parts)
+  if body == "" then
+    return nil, "resposta vazia"
+  end
+  return body
 end
 
 local function parseFilesList(raw)
