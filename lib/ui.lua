@@ -31,10 +31,18 @@ end
 function ui.reset()
   if ui.buffered and buf then pcall(gpu.freeBuffer, buf) end
   buf, ui.buffered = nil, false
-  local mw, mh = gpu.maxResolution()
+  local mw, mh = 80, 25
+  if gpu.maxResolution then
+    local w, h = gpu.maxResolution()
+    mw, mh = tonumber(w) or 80, tonumber(h) or 25
+  end
   pcall(gpu.setResolution, mw, mh)
-  ui.W, ui.H = gpu.getResolution()
-  local md = gpu.maxDepth()
+  local gw, gh = 80, 25
+  if gpu.getResolution then
+    gw, gh = gpu.getResolution()
+  end
+  ui.W, ui.H = tonumber(gw) or mw, tonumber(gh) or mh
+  local md = tonumber(gpu.maxDepth and gpu.maxDepth()) or tonumber(gpu.getDepth and gpu.getDepth()) or 1
   if md >= 8 then
     pcall(gpu.setDepth, 8)
     ui.tier = 3
@@ -45,7 +53,7 @@ function ui.reset()
     pcall(gpu.setDepth, 1)
     ui.tier = 1
   end
-  ui.depth = gpu.getDepth()
+  ui.depth = tonumber(gpu.getDepth and gpu.getDepth()) or md
   if ui.tier >= 3 then
     local ok, idx = pcall(gpu.allocateBuffer, ui.W, ui.H)
     if ok and idx then
